@@ -95,6 +95,7 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
   void dispose() {
     _focusTimer?.cancel();
     _pomodoroTimer?.cancel();
+    UsageTrackingService.setFocusTaskRunning(false);
     _tabController.dispose();
     _taskController.dispose();
     super.dispose();
@@ -126,6 +127,7 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
 
     _focusTimer?.cancel();
     WidgetSyncService.instance.syncWidgetData(isFocusing: true);
+    UsageTrackingService.setFocusTaskRunning(true, taskName: task);
     _focusTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (!_isFocusPaused) {
         setState(() {
@@ -145,7 +147,9 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
 
   Future<void> _pauseFocusSession() async {
     setState(() => _isFocusPaused = !_isFocusPaused);
+    final task = _taskController.text.trim().isEmpty ? 'Deep Work' : _taskController.text.trim();
     if (_isFocusPaused) {
+      await UsageTrackingService.setFocusTaskRunning(false);
       await _saveGoalProgress();
       if (mounted) {
         final completedMins = _focusElapsedSeconds ~/ 60;
@@ -157,12 +161,15 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
           ),
         );
       }
+    } else {
+      await UsageTrackingService.setFocusTaskRunning(true, taskName: task);
     }
   }
 
   Future<void> _resetFocusSession() async {
     _focusTimer?.cancel();
     FocusAudioService.instance.stop();
+    await UsageTrackingService.setFocusTaskRunning(false);
     WidgetSyncService.instance.syncWidgetData(isFocusing: false);
     setState(() {
       _isFocusActive = false;
@@ -216,7 +223,18 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
     if (widget.timeBlockId != null && completed) {
       await DatabaseHelper.instance.toggleTimeBlock(widget.timeBlockId!, true);
     }
+    await UsageTrackingService.setFocusTaskRunning(false);
     WidgetSyncService.instance.syncWidgetData(isFocusing: false);
+
+    if (completed) {
+      await UsageTrackingService.playTaskCompleteSound();
+      await UsageTrackingService.showNotification(
+        id: 9001,
+        title: '🎉 Task Finished: "${session.taskName}"',
+        body: 'Great job! You completed ${session.durationMinutes} mins of focused work.',
+        subText: 'Focus Complete',
+      );
+    }
 
     setState(() {
       _isFocusActive = false;
@@ -630,17 +648,32 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
   // Pomodoro Handlers
   void _startPomodoro() {
     _pomodoro.start();
+    if (_pomodoro.currentPhase == PomodoroPhase.focus) {
+      UsageTrackingService.setFocusTaskRunning(true, taskName: 'Pomodoro Focus');
+    } else {
+      UsageTrackingService.setFocusTaskRunning(false);
+    }
     setState(() {});
     _pomodoroTimer?.cancel();
     _pomodoroTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       final phaseChanged = _pomodoro.tick();
       setState(() {});
       if (phaseChanged) {
+        final isNowFocus = _pomodoro.currentPhase == PomodoroPhase.focus;
+        UsageTrackingService.setFocusTaskRunning(isNowFocus, taskName: 'Pomodoro Focus');
+        UsageTrackingService.playTaskCompleteSound();
+        final msg = isNowFocus
+            ? 'Break over! Focus session started.'
+            : 'Focus completed! Take a well-deserved break.';
+        UsageTrackingService.showNotification(
+          id: 9002,
+          title: isNowFocus ? '⏰ Pomodoro Focus Started' : '🎉 Pomodoro Focus Finished!',
+          body: msg,
+          subText: 'Pomodoro Timer',
+        );
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(_pomodoro.currentPhase == PomodoroPhase.focus
-                ? 'Break over! Focus session started.'
-                : 'Focus completed! Take a well-deserved break.'),
+            content: Text(msg),
             backgroundColor: AppColors.primary,
           ),
         );
@@ -650,12 +683,14 @@ class _FocusScreenState extends State<FocusScreen> with SingleTickerProviderStat
 
   void _pausePomodoro() {
     _pomodoro.pause();
+    UsageTrackingService.setFocusTaskRunning(false);
     setState(() {});
   }
 
   void _resetPomodoro() {
     _pomodoro.reset();
     _pomodoroTimer?.cancel();
+    UsageTrackingService.setFocusTaskRunning(false);
     setState(() {});
   }
 

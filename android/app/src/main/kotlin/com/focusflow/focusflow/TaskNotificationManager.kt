@@ -8,33 +8,45 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 
 object TaskNotificationManager {
 
-    const val CHANNEL_ID = "focusflow_schedule_channel"
+    const val CHANNEL_ID = "focusflow_schedule_sound_v2"
+    private const val LEGACY_CHANNEL_ID = "focusflow_schedule_channel"
     const val CHANNEL_NAME = "FocusFlow Tasks & Reminders"
 
     fun initChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            // Remove legacy vibrating channel so Android doesn't retain old vibration settings
+            try {
+                manager?.deleteNotificationChannel(LEGACY_CHANNEL_ID)
+            } catch (_: Exception) {}
+
             val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 CHANNEL_NAME,
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notifications for scheduled tasks, intervals, and upcoming activities"
+                description = "Sound notifications for scheduled tasks, intervals, and task completion (no vibration)"
                 enableLights(true)
                 lightColor = Color.CYAN
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 200, 400)
-                setSound(soundUri, null)
+                enableVibration(false)
+                vibrationPattern = longArrayOf(0L)
+                setSound(soundUri, audioAttributes)
                 setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             manager?.createNotificationChannel(channel)
         }
     }
@@ -71,8 +83,8 @@ object TaskNotificationManager {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setSound(soundUri)
-            .setVibrate(longArrayOf(0, 400, 200, 400))
-            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setVibrate(longArrayOf(0L))
+            .setDefaults(NotificationCompat.DEFAULT_LIGHTS)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .setColor(0xFF4F46E5.toInt()) // Indigo
@@ -139,6 +151,7 @@ object TaskNotificationManager {
         val idsToCancel = mutableListOf(
             blockId * 100 + 1,  // pre-start
             blockId * 100 + 2,  // start
+            blockId * 100 + 3,  // task finished
             blockId * 100 + 99  // pre-end
         )
         for (i in 10..60) {

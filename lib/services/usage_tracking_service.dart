@@ -89,6 +89,21 @@ class UsageTrackingService {
     } catch (_) {}
   }
 
+  static Future<void> setFocusTaskRunning(bool running, {String? taskName}) async {
+    try {
+      await _channel.invokeMethod('setFocusTaskRunning', {
+        'running': running,
+        'taskName': taskName ?? '',
+      });
+    } catch (_) {}
+  }
+
+  static Future<void> playTaskCompleteSound() async {
+    try {
+      await _channel.invokeMethod('playTaskCompleteSound');
+    } catch (_) {}
+  }
+
   static Future<void> showNotification({
     required int id,
     required String title,

@@ -29,6 +29,11 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         TaskNotificationManager.initChannel(this)
         requestNotificationPermission()
+        if (hasUsageStatsPermission()) {
+            try {
+                AppBlockerService.startService(this)
+            } catch (_: Exception) {}
+        }
         handleWidgetIntent(intent)
     }
 
@@ -100,16 +105,32 @@ class MainActivity : FlutterActivity() {
                     }
                     editor.apply()
 
-                    // If limits exist and usage permission is granted, ensure blocker service is running
-                    if (limits.isNotEmpty() && hasUsageStatsPermission()) {
+                    // Ensure blocker service is running whenever usage permission is granted
+                    if (hasUsageStatsPermission()) {
                         try {
                             AppBlockerService.startService(this)
                         } catch (_: Exception) {}
-                    } else if (limits.isEmpty()) {
+                    }
+                    result.success(true)
+                }
+                "setFocusTaskRunning" -> {
+                    val running = call.argument<Boolean>("running") ?: false
+                    val taskName = call.argument<String>("taskName") ?: ""
+                    val taskPrefs = getSharedPreferences(AppBlockerService.TASK_STATE_PREFS, Context.MODE_PRIVATE)
+                    taskPrefs.edit()
+                        .putBoolean(AppBlockerService.KEY_TASK_RUNNING, running)
+                        .putString(AppBlockerService.KEY_TASK_NAME, taskName)
+                        .apply()
+
+                    if (running && hasUsageStatsPermission()) {
                         try {
-                            AppBlockerService.stopService(this)
+                            AppBlockerService.startService(this)
                         } catch (_: Exception) {}
                     }
+                    result.success(true)
+                }
+                "playTaskCompleteSound" -> {
+                    FocusAudioEngine.playTaskCompleteChime(this)
                     result.success(true)
                 }
                 "startBlockerService" -> {

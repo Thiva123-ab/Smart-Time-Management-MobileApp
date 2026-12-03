@@ -181,7 +181,7 @@ class BlockedAppActivity : Activity() {
             }
 
             val strictTitle = TextView(this).apply {
-                text = "🔒 Hardcore Strict Lock Active"
+                text = if (isTaskFocusBlock) "🛡️ Focus Shield Active" else "🔒 Hardcore Strict Lock Active"
                 textSize = 14f
                 setTextColor(Color.parseColor("#FCA5A5"))
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -190,7 +190,11 @@ class BlockedAppActivity : Activity() {
             strictBanner.addView(strictTitle)
 
             val strictDesc = TextView(this).apply {
-                text = "Emergency pass is disabled to guarantee zero habit compromise."
+                text = if (isTaskFocusBlock) {
+                    "Distracting apps are blocked until your active task finishes."
+                } else {
+                    "Emergency pass is disabled to guarantee zero habit compromise."
+                }
                 textSize = 11f
                 setTextColor(Color.parseColor("#F87171"))
                 gravity = Gravity.CENTER

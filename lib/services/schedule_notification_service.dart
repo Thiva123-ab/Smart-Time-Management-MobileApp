@@ -14,6 +14,8 @@ class ScheduleNotificationService {
 
   void start() {
     _checkerTimer?.cancel();
+    // Ensure native app blocker service is running if usage permission is granted
+    UsageTrackingService.startBlockerService();
     // Run an initial check immediately and sync native alarms
     _checkScheduleAndNotify();
     rescheduleNativeAlarms();
@@ -130,6 +132,20 @@ class ScheduleNotificationService {
           );
         }
       }
+
+      // 5. Alarm: At exact task END time (plays sound & shows notification, no vibration)
+      if (endMin > startMin) {
+        final endTime = DateTime(now.year, now.month, now.day, endMin ~/ 60, endMin % 60);
+        if (endTime.isAfter(now)) {
+          await UsageTrackingService.scheduleAlarm(
+            id: blockId * 100 + 3,
+            timeMillis: endTime.millisecondsSinceEpoch,
+            title: '🎉 Task Finished: "${block.title}"',
+            body: 'Your ${block.category} session (${block.startTime} - ${block.endTime}) is complete!',
+            subText: 'Task Completed',
+          );
+        }
+      }
     }
 
     await WidgetSyncService.instance.syncWidgetData();
@@ -222,6 +238,21 @@ class ScheduleNotificationService {
             title: '⚠️ 5 Mins Remaining: "${block.title}"',
             body: 'Task ends at ${block.endTime}!\n$nextTaskInfo',
             subText: 'Almost Finished',
+          );
+        }
+      }
+
+      // 5. Notification + Sound: At exact task END time (no vibration)
+      if (currentMinutes == endMin && endMin > startMin) {
+        final key = '${blockId}_finished_${now.day}_$endMin';
+        if (!_notifiedKeys.contains(key)) {
+          _notifiedKeys.add(key);
+          await UsageTrackingService.playTaskCompleteSound();
+          await UsageTrackingService.showNotification(
+            id: blockId * 100 + 3,
+            title: '🎉 Task Finished: "${block.title}"',
+            body: 'Your ${block.category} session (${block.startTime} - ${block.endTime}) is complete!',
+            subText: 'Task Completed',
           );
         }
       }
