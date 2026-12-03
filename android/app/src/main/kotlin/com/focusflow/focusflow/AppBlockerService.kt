@@ -8,23 +8,48 @@ import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
+import android.database.sqlite.SQLiteDatabase
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import java.text.SimpleDateFormat
 import java.util.Calendar
+import java.util.Locale
 
 class AppBlockerService : java.lang.Runnable, Service() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var isRunning = false
-    private val checkIntervalMs = 1200L
+    private val checkIntervalMs = 800L
 
     companion object {
         const val CHANNEL_ID = "focusflow_blocker_channel"
         const val NOTIFICATION_ID = 1001
         const val PREFS_NAME = "focusflow_limits"
+        const val TASK_STATE_PREFS = "focusflow_task_state"
+        const val KEY_TASK_RUNNING = "focus_task_running"
+        const val KEY_TASK_NAME = "focus_task_name"
+
+        private val FOCUS_BLOCKED_PACKAGES = setOf(
+            "com.google.android.youtube",
+            "com.google.android.youtube.tv",
+            "com.google.android.apps.youtube.music",
+            "app.revanced.android.youtube",
+            "com.vanced.android.youtube",
+            "com.facebook.katana",
+            "com.facebook.lite",
+            "com.instagram.android",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.twitter.android",
+            "com.x.android",
+            "com.snapchat.android",
+            "com.reddit.frontpage",
+            "com.netflix.mediaclient",
+            "tv.twitch.android.app"
+        )
 
         fun startService(context: Context) {
             val intent = Intent(context, AppBlockerService::class.java)
@@ -85,7 +110,8 @@ class AppBlockerService : java.lang.Runnable, Service() {
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED ||
+                event.eventType == UsageEvents.Event.MOVE_TO_FOREGROUND) {
                 currentForegroundPackage = event.packageName
             }
         }
@@ -94,6 +120,21 @@ class AppBlockerService : java.lang.Runnable, Service() {
             currentForegroundPackage == packageName ||
             currentForegroundPackage == "com.android.systemui" ||
             currentForegroundPackage == "android") {
+            return
+        }
+
+        // 1. Check if a task is currently running (Focus session or scheduled TimeBlock)
+        val activeTaskName = getRunningTaskName()
+        if (activeTaskName != null && isDistractingAppDuringTask(currentForegroundPackage)) {
+            val appName = getAppDisplayName(currentForegroundPackage)
+            val lockIntent = Intent(this, BlockedAppActivity::class.java).apply {
+                putExtra("blockedPackage", currentForegroundPackage)
+                putExtra("blockedAppName", appName)
+                putExtra("isTaskFocusBlock", true)
+                putExtra("activeTaskName", activeTaskName)
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            }
+            startActivity(lockIntent)
             return
         }
 
@@ -121,12 +162,7 @@ class AppBlockerService : java.lang.Runnable, Service() {
 
             if (usedMinutes >= limitMinutes) {
                 // Prevent opening / launch lock screen
-                val appName = try {
-                    val appInfo = packageManager.getApplicationInfo(currentForegroundPackage, 0)
-                    packageManager.getApplicationLabel(appInfo).toString()
-                } catch (_: Exception) {
-                    currentForegroundPackage
-                }
+                val appName = getAppDisplayName(currentForegroundPackage)
 
                 val lockIntent = Intent(this, BlockedAppActivity::class.java).apply {
                     putExtra("blockedPackage", currentForegroundPackage)
@@ -137,6 +173,88 @@ class AppBlockerService : java.lang.Runnable, Service() {
                 }
                 startActivity(lockIntent)
             }
+        }
+    }
+
+    private fun getAppDisplayName(pkg: String): String {
+        return try {
+            val appInfo = packageManager.getApplicationInfo(pkg, 0)
+            packageManager.getApplicationLabel(appInfo).toString()
+        } catch (_: Exception) {
+            pkg
+        }
+    }
+
+    private fun isDistractingAppDuringTask(pkg: String): Boolean {
+        if (FOCUS_BLOCKED_PACKAGES.contains(pkg)) return true
+        val lower = pkg.lowercase(Locale.ROOT)
+        return lower.contains("youtube") ||
+            lower.contains("facebook.katana") ||
+            lower.contains("facebook.lite")
+    }
+
+    private fun getRunningTaskName(): String? {
+        val taskPrefs = getSharedPreferences(TASK_STATE_PREFS, Context.MODE_PRIVATE)
+        if (taskPrefs.getBoolean(KEY_TASK_RUNNING, false)) {
+            val name = taskPrefs.getString(KEY_TASK_NAME, null)
+            return if (!name.isNullOrBlank()) name else "Active Focus Session"
+        }
+
+        val dbFile = getDatabasePath("focusflow_flutter.db")
+        if (!dbFile.exists()) return null
+
+        var db: SQLiteDatabase? = null
+        return try {
+            val cal = Calendar.getInstance()
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+            val currentMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
+            db = SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY)
+            val cursor = db.rawQuery(
+                "SELECT title, startTime, endTime FROM time_blocks WHERE date = ? AND isCompleted = 0",
+                arrayOf(todayStr)
+            )
+            var matchedTitle: String? = null
+            while (cursor.moveToNext()) {
+                val title = cursor.getString(0) ?: ""
+                val startStr = cursor.getString(1) ?: ""
+                val endStr = cursor.getString(2) ?: ""
+                val startMin = parseTimeToMinutes(startStr)
+                var endMin = parseTimeToMinutes(endStr)
+                if (endMin <= startMin) endMin += 24 * 60
+
+                if (currentMin in startMin until endMin) {
+                    matchedTitle = title.ifBlank { "Scheduled Task" }
+                    break
+                }
+            }
+            cursor.close()
+            matchedTitle
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                db?.close()
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun parseTimeToMinutes(timeStr: String): Int {
+        return try {
+            val clean = timeStr.replace(Regex("\\s+"), " ").trim()
+            val match = Regex("^(\\d{1,2}):(\\d{2})(?:\\s*([APap][Mm]))?").find(clean)
+            if (match != null) {
+                var h = match.groupValues[1].toInt()
+                val m = match.groupValues[2].toInt()
+                val period = match.groupValues[3].uppercase(Locale.ROOT)
+                if (period == "PM" && h < 12) h += 12
+                if (period == "AM" && h == 12) h = 0
+                h * 60 + m
+            } else {
+                0
+            }
+        } catch (_: Exception) {
+            0
         }
     }
 

@@ -30,9 +30,11 @@ class BlockedAppActivity : Activity() {
         val blockedAppName = intent.getStringExtra("blockedAppName") ?: "This App"
         val usedMinutes = intent.getIntExtra("usedMinutes", 0)
         val limitMinutes = intent.getIntExtra("limitMinutes", 0)
+        val isTaskFocusBlock = intent.getBooleanExtra("isTaskFocusBlock", false)
+        val activeTaskName = intent.getStringExtra("activeTaskName") ?: "Active Task"
 
         val prefs = getSharedPreferences(AppBlockerService.PREFS_NAME, Context.MODE_PRIVATE)
-        val isStrictMode = prefs.getBoolean("strict_lock_enabled", false)
+        val isStrictMode = prefs.getBoolean("strict_lock_enabled", false) || isTaskFocusBlock
 
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#090D16")) // Ultra-dark modern slate
@@ -71,7 +73,7 @@ class BlockedAppActivity : Activity() {
 
         // Title
         val titleText = TextView(this).apply {
-            text = "Time's Up!"
+            text = if (isTaskFocusBlock) "Focus Lock Active" else "Time's Up!"
             textSize = 28f
             setTextColor(Color.WHITE)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -87,7 +89,11 @@ class BlockedAppActivity : Activity() {
 
         // Subtitle with app name
         val subText = TextView(this).apply {
-            text = "Daily limit reached for $blockedAppName"
+            text = if (isTaskFocusBlock) {
+                "$blockedAppName is blocked while your task is running"
+            } else {
+                "Daily limit reached for $blockedAppName"
+            }
             textSize = 15f
             setTextColor(Color.parseColor("#94A3B8")) // Slate 400
             gravity = Gravity.CENTER
@@ -120,10 +126,14 @@ class BlockedAppActivity : Activity() {
         }
 
         val limitDetail = TextView(this).apply {
-            val h = usedMinutes / 60
-            val m = usedMinutes % 60
-            val timeUsedStr = if (h > 0) "${h}h ${m}m" else "${m}m"
-            text = "Used: $timeUsedStr / Limit: ${limitMinutes}m"
+            if (isTaskFocusBlock) {
+                text = "Running Task: $activeTaskName"
+            } else {
+                val h = usedMinutes / 60
+                val m = usedMinutes % 60
+                val timeUsedStr = if (h > 0) "${h}h ${m}m" else "${m}m"
+                text = "Used: $timeUsedStr / Limit: ${limitMinutes}m"
+            }
             textSize = 15f
             setTextColor(Color.parseColor("#00CEC9")) // Electric Cyan
             typeface = android.graphics.Typeface.DEFAULT_BOLD
@@ -132,7 +142,11 @@ class BlockedAppActivity : Activity() {
         statsCard.addView(limitDetail)
 
         val adviceText = TextView(this).apply {
-            text = "Protect your focus and preserve your daily streak."
+            text = if (isTaskFocusBlock) {
+                "Access to YouTube, Facebook & distracting apps is locked until your task finishes."
+            } else {
+                "Protect your focus and preserve your daily streak."
+            }
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER

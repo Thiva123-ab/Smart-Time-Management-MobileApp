@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.RingtoneManager
 import android.os.Build
 import java.util.Random
 import kotlin.math.sin
@@ -245,4 +246,96 @@ object FocusAudioEngine {
     }
 
     fun getCurrentSound(): String = currentSound
+
+    fun playTaskCompleteChime(context: Context) {
+        try {
+            val soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            if (soundUri != null) {
+                val player = MediaPlayer().apply {
+                    setDataSource(context, soundUri)
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    setOnCompletionListener { mp ->
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {}
+                    }
+                    setOnErrorListener { mp, _, _ ->
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {}
+                        true
+                    }
+                    prepare()
+                    start()
+                }
+                if (player.isPlaying) return
+            }
+        } catch (_: Exception) {}
+
+        // Fallback synthesized pleasant 2-tone chime
+        Thread {
+            try {
+                val sampleRate = 44100
+                val notes = doubleArrayOf(587.33, 880.0) // D5 -> A5
+                val durationSamples = (sampleRate * 0.22).toInt()
+                val totalSamples = durationSamples * notes.size
+                val buffer = ShortArray(totalSamples)
+
+                var offset = 0
+                for (freq in notes) {
+                    val delta = 2.0 * Math.PI * freq / sampleRate
+                    var phase = 0.0
+                    for (i in 0 until durationSamples) {
+                        val env = 1.0 - (i.toDouble() / durationSamples)
+                        val sample = (sin(phase) * 14000.0 * env).toInt().coerceIn(-32768, 32767).toShort()
+                        buffer[offset + i] = sample
+                        phase += delta
+                    }
+                    offset += durationSamples
+                }
+
+                val track = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(buffer.size * 2)
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .build()
+                } else {
+                    @Suppress("DEPRECATION")
+                    AudioTrack(
+                        android.media.AudioManager.STREAM_NOTIFICATION,
+                        sampleRate,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        buffer.size * 2,
+                        AudioTrack.MODE_STATIC
+                    )
+                }
+
+                track.write(buffer, 0, buffer.size)
+                track.play()
+                Thread.sleep(550)
+                track.stop()
+                track.release()
+            } catch (_: Exception) {}
+        }.start()
+    }
 }
